@@ -1,0 +1,180 @@
+x-default-logging: &default-logging
+  driver: "json-file"
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: monthlybankqr_postgres_prod
+    restart: unless-stopped
+    logging: *default-logging
+    cpus: 2.0
+    mem_limit: 1g
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-monthlybankqr}
+      POSTGRES_USER: ${POSTGRES_USER:-monthlybankqr_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    # Never exposed on host ports; reachable only inside Docker network
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${POSTGRES_USER:-monthlybankqr_user} -d ${POSTGRES_DB:-monthlybankqr}",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: monthlybankqr_redis_prod
+    restart: unless-stopped
+    logging: *default-logging
+    cpus: 0.5
+    mem_limit: 256m
+    # Never exposed on host ports; internal Docker network only
+    command: ["redis-server", "--appendonly", "no", "--save", "", "--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: monthlybankqr_backend_prod
+    restart: unless-stopped
+    logging: *default-logging
+    cpus: 6.0
+    mem_limit: 3g
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      APP_NAME: ${APP_NAME:-MonthlyBankQR}
+      APP_ENV: production
+      DEBUG: "false"
+      API_V1_PREFIX: ${API_V1_PREFIX:-/api/v1}
+      APP_BASE_URL: ${APP_BASE_URL:?Set HTTPS APP_BASE_URL in .env}
+      SECRET_KEY: ${SECRET_KEY:?Set strong SECRET_KEY in .env}
+      ALGORITHM: ${ALGORITHM:-HS256}
+      ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-60}
+      DATA_ENCRYPTION_KEY: ${DATA_ENCRYPTION_KEY:?Set Fernet DATA_ENCRYPTION_KEY in .env}
+      AA_PROVIDER: ${AA_PROVIDER:-}
+      AA_WEBHOOK_SECRET: ${AA_WEBHOOK_SECRET:-}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      DB_POOL_SIZE: ${DB_POOL_SIZE:-8}
+      DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-8}
+      DB_POOL_TIMEOUT: ${DB_POOL_TIMEOUT:-30}
+      AUTH_REGISTER_IP_LIMIT: ${AUTH_REGISTER_IP_LIMIT:-10}
+      AUTH_LOGIN_IP_LIMIT: ${AUTH_LOGIN_IP_LIMIT:-120}
+      AUTH_LOGIN_ACCOUNT_LIMIT: ${AUTH_LOGIN_ACCOUNT_LIMIT:-15}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-monthlybankqr_user}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-monthlybankqr}
+      BACKEND_CORS_ORIGINS: ${BACKEND_CORS_ORIGINS:?Set explicit BACKEND_CORS_ORIGINS in .env}
+      SCHEDULER_ENABLED: "false"
+    command:
+      [
+        "uvicorn",
+        "app.main:app",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8000",
+        "--workers",
+        "3",
+        "--proxy-headers",
+        "--forwarded-allow-ips",
+        "*",
+      ]
+    volumes:
+      - backend_uploads:/app/uploads
+      - backend_reports:/app/reports
+      - backend_qr:/app/qr_codes
+      - backend_models:/app/models_store
+
+  scheduler:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: monthlybankqr_scheduler_prod
+    restart: unless-stopped
+    logging: *default-logging
+    cpus: 2.0
+    mem_limit: 1g
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      APP_NAME: ${APP_NAME:-MonthlyBankQR}
+      APP_ENV: production
+      DEBUG: "false"
+      API_V1_PREFIX: ${API_V1_PREFIX:-/api/v1}
+      APP_BASE_URL: ${APP_BASE_URL:?Set HTTPS APP_BASE_URL in .env}
+      SECRET_KEY: ${SECRET_KEY:?Set strong SECRET_KEY in .env}
+      ALGORITHM: ${ALGORITHM:-HS256}
+      DATA_ENCRYPTION_KEY: ${DATA_ENCRYPTION_KEY:?Set Fernet DATA_ENCRYPTION_KEY in .env}
+      AA_PROVIDER: ${AA_PROVIDER:-}
+      AA_WEBHOOK_SECRET: ${AA_WEBHOOK_SECRET:-}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      DB_POOL_SIZE: 4
+      DB_MAX_OVERFLOW: 4
+      DB_POOL_TIMEOUT: 30
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-monthlybankqr_user}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-monthlybankqr}
+      SCHEDULER_ENABLED: "true"
+      SCHEDULER_POLL_SECONDS: ${SCHEDULER_POLL_SECONDS:-60}
+    command: ["python", "-m", "app.worker"]
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import pathlib; procs = [p.read_text(errors='ignore') for p in pathlib.Path('/proc').glob('[0-9]*/cmdline')]; raise SystemExit(0 if any('app.worker' in c for c in procs) else 1)",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    volumes:
+      - backend_uploads:/app/uploads
+      - backend_reports:/app/reports
+      - backend_qr:/app/qr_codes
+      - backend_models:/app/models_store
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.prod
+    container_name: monthlybankqr_frontend_prod
+    restart: unless-stopped
+    logging: *default-logging
+    cpus: 1.0
+    mem_limit: 256m
+    depends_on:
+      - backend
+    ports:
+      # Defaults strictly to localhost; set BIND_HOST to trusted LAN IP only if approved
+      - "${BIND_HOST:-127.0.0.1}:${FRONTEND_PORT:-80}:80"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:80/nginx-health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  postgres_data:
+  backend_uploads:
+  backend_reports:
+  backend_qr:
+  backend_models:

@@ -1,0 +1,1 @@
+"""MonthlyBankQR Backend Package."""

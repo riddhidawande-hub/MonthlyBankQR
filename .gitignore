@@ -1,0 +1,63 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+.venv/
+env/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# Node / Frontend
+node_modules/
+frontend/dist/
+frontend/.vite/
+*.local
+
+# Environment & Secrets & Local TLS Certs
+.env
+.env.*
+!.env.example
+!.env.production.example
+!backend/.env.example
+!frontend/.env.example
+certs/
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+
+# Uploads, Generated Reports, ML Models & QR Codes (Root & Backend)
+uploads/
+reports/
+qr_codes/
+models_store/
+backend/uploads/
+backend/reports/
+backend/qr_codes/
+backend/models_store/
+*.pdf
+*.db
+*.sqlite
+*.sqlite3
+
+# Backups, Database Dumps, Checksums & Operational Logs
+backups/
+logs/
+*.dump
+*.dump.sha256
+*.sql
+*.bak
+*.log
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

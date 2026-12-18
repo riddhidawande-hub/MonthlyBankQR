@@ -1,0 +1,20 @@
+# Docker Compose override template for personal Windows PC local/LAN HTTPS via mkcert.
+# Keeps access bound to localhost (127.0.0.1) by default via BIND_HOST.
+# Activate ONLY during approved deployment after creating ./certs/{fullchain,privkey}.pem
+# and copying frontend/nginx.local.ssl.conf.template -> frontend/nginx.local.ssl.conf:
+#   docker compose -f docker-compose.prod.yml -f docker-compose.prod.local-https.override.yml up -d --build
+
+services:
+  frontend:
+    ports:
+      - "${BIND_HOST:-127.0.0.1}:${FRONTEND_PORT:-80}:80"
+      - "${BIND_HOST:-127.0.0.1}:${FRONTEND_HTTPS_PORT:-443}:443"
+    volumes:
+      - ./frontend/nginx.local.ssl.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./certs:/etc/nginx/certs:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:80/nginx-health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s

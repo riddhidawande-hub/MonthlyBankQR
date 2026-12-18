@@ -1,0 +1,14 @@
+# Optional Docker Compose override template for direct Nginx TLS termination in production.
+# Usage during approved cutover ONLY after replacing YOUR_DOMAIN_HERE in frontend/nginx.prod.ssl.conf:
+#   docker compose -f docker-compose.prod.yml -f docker-compose.prod.https.override.yml up -d --build
+#
+# Ensure host /etc/letsencrypt (or custom cert directory) contains fullchain.pem and privkey.pem.
+
+services:
+  frontend:
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./frontend/nginx.prod.ssl.conf:/etc/nginx/conf.d/default.conf:ro
+      - /etc/letsencrypt:/etc/letsencrypt:ro
